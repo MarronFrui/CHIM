@@ -4129,6 +4129,11 @@ namespace ProcessorDialogueMenu {
     }
 }
 
+// Cleared when a save starts loading and set when SKSE delivers CHIM's co-save records. A save that finishes
+// loading without them was made while the game ran without SKSE (for example started from Steam's launcher):
+// SKSE hotkey registrations, StorageUtil data and CHIM's agents are then all missing.
+std::atomic<bool> g_chimCosaveLoaded{false};
+
 namespace ProcessorSerialization {
 
     
@@ -4138,6 +4143,7 @@ namespace ProcessorSerialization {
 
 
     void OnGameLoaded(SKSE::SerializationInterface* serde) {
+        g_chimCosaveLoaded = true;
         PlaythroughSession::ResetCharacter();
         
         std::uint32_t type;
@@ -7869,6 +7875,18 @@ void RefreshPlayerSpells(bool forceUpdate) {
 }
 
 OnLoadedGame {
+    if (!g_chimCosaveLoaded.load()) {
+        logger::error("[COSAVE] This save has no CHIM co-save data; it was probably made without SKSE. Hotkeys, agents and the playthrough link were not restored.");
+        if (auto* tasks = SKSE::GetTaskInterface()) {
+            tasks->AddTask([]() {
+                RE::DebugMessageBox(
+                    "[CHIM] This save has no SKSE data. It was probably made while Skyrim ran without SKSE "
+                    "(for example started from Steam's Play button).\n\nCHIM hotkeys, AI agents and the "
+                    "server playthrough link were not restored. Rebind your CHIM hotkeys in the MCM and save, "
+                    "or load an older save made with SKSE. Always start the game with SKSE.");
+            });
+        }
+    }
     PlaythroughSession::Connect([]() {
     logger::info("OnLoadedGame");
     SpatialAwareness::ResetDoorStates();
@@ -8152,6 +8170,7 @@ OnLoadedGame {
 }
 
 OnLoadingGame {
+    g_chimCosaveLoaded = false;
     PlaythroughSession::BeginLoad();
     PrismaUIBridge::SetChatboxBackgroundLifeReady();
     logger::info("OnLoadingGame");
