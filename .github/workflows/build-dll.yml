@@ -1,0 +1,116 @@
+name: Build AIAgent.dll
+
+# Fork-only build recipe: compiles CHIM's SKSE plugin on a GitHub Windows machine and
+# uploads AIAgent.dll (with its SHA-256) as a downloadable artifact. It never touches a
+# Skyrim installation: CMake is pointed at a throwaway Data folder. Not for upstream PRs.
+on:
+  push:
+    branches: ['ci/**', 'local/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-dll-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\.vcpkg-cache
+      VCPKG_DISABLE_METRICS: '1'
+    steps:
+      - name: Allow long Windows paths
+        shell: pwsh
+        run: git config --global core.longpaths true
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Prepare vcpkg binary cache folder
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+
+      # Compiled dependencies are reused between runs while vcpkg.json and the registry pins stay the same.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('Plugin/vcpkg.json', 'Plugin/vcpkg-configuration.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-
+
+      - name: Select the x64 MSVC environment and vcpkg
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'Visual Studio with the C++ x64 tools was not found on this runner.' }
+          Write-Host "Visual Studio: $vs"
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=\s][^=]*)=(.*)$') { "$($matches[1])=$($matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
+          }
+          # Set after the MSVC variables so Visual Studio's own vcpkg cannot override the runner's.
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          if (-not (Test-Path "$vcpkg\scripts\buildsystems\vcpkg.cmake")) { throw "vcpkg was not found at '$vcpkg'." }
+          "VCPKG_ROOT=$vcpkg" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Show tool versions
+        shell: pwsh
+        run: |
+          cl 2>&1 | Select-Object -First 1
+          cmake --version | Select-Object -First 1
+          ninja --version
+          & "$env:VCPKG_ROOT\vcpkg.exe" version | Select-Object -First 1
+
+      - name: Configure
+        shell: pwsh
+        working-directory: Plugin
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'skyrim-stage'
+          New-Item -ItemType Directory -Force (Join-Path $stage 'Data') | Out-Null
+          "CMAKE_SKYRIM_FOLDER=$stage" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $env:CMAKE_SKYRIM_FOLDER = $stage
+          # CMakePresets.json names this overlay-triplet folder; it is not part of the repository.
+          New-Item -ItemType Directory -Force cmake | Out-Null
+          cmake --preset release -DBUILD_TESTING=ON
+
+      - name: Build
+        shell: pwsh
+        working-directory: Plugin
+        run: cmake --build build/release
+
+      - name: Run native policy tests
+        shell: pwsh
+        working-directory: Plugin
+        run: ctest --test-dir build/release --output-on-failure
+
+      - name: Collect the DLL and record its hash
+        if: ${{ !cancelled() && hashFiles('Plugin/build/release/AIAgent.dll') != '' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item Plugin/build/release/AIAgent.dll dist/AIAgent.dll
+          $hash = (Get-FileHash dist/AIAgent.dll -Algorithm SHA256).Hash
+          $info = @(
+            "commit: $env:GITHUB_SHA"
+            "ref:    $env:GITHUB_REF_NAME"
+            "run:    $env:GITHUB_RUN_ID (attempt $env:GITHUB_RUN_ATTEMPT)"
+            "sha256: $hash"
+            "size:   $((Get-Item dist/AIAgent.dll).Length) bytes"
+          )
+          $info | Set-Content dist/build-info.txt
+          $info | ForEach-Object { Write-Host $_ }
+          "### AIAgent.dll`n``````n$($info -join "`n")`n``````" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload AIAgent.dll
+        if: ${{ !cancelled() && hashFiles('dist/AIAgent.dll') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: AIAgent-dll-run${{ github.run_number }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
