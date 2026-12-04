@@ -322,11 +322,14 @@ static void ProcessSTTResponseOnGameThread(std::string buffer) {
      routingContext.mode = PlayerConversationRouter::ParseSpeechMode(currentConversationMode);
      routingContext.narratorMode = currentConversationMode == "NARRATOR";
      PrismaUIBridge::ApplySavedPlayerMood(routingContext);
+     // Clear stale speech before the request starts. deleteQueue() cancels the Director and raises its
+     // generation, and streamPlayer() captures that generation for the scene it asks for. Clearing
+     // afterwards made every spoken Director scene arrive with an outdated generation and be dropped.
+     SpeakManager::getInstance().deleteQueue();
      HTTPManager::streamPlayer(
          std::format("{}|{}|{}|{}:{}", typeRevised, getCurrentTimeMillis(), GetGameTimeStamp(),
                      player->GetName(), buffer),
          routingContext);
-     SpeakManager::getInstance().deleteQueue();
 
      AIAgentManager& aiam = AIAgentManager::getInstance();
      json sData;
