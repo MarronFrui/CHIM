@@ -459,6 +459,7 @@
     const AUTOSCROLL_SPEED = 30;    // pixels per second
     const AUTOSCROLL_PAUSE = 4000;  // ms to wait at the top and at the bottom
     const AUTOSCROLL_TICK = 40;     // ms between steps
+    const MANUAL_SCROLL_PAUSE = 10000; // ms the automatic scroll waits after the player scrolls by hand
     const autoscroll = new Map();
 
     function startAutoscroll(panel) {
@@ -493,6 +494,23 @@
     }
 
     setInterval(stepAutoscroll, AUTOSCROLL_TICK);
+
+    /**
+     * Scroll every panel by hand. Called from the plugin, which forwards Alt + mouse wheel because this
+     * HUD never takes input focus. The panels have no cursor to say which one is meant, so they move together.
+     * The automatic scroll then waits, and continues from wherever the player left off.
+     * @param {number} pixels - Positive scrolls down, negative scrolls up
+     */
+    window.chimScrollBy = function(pixels) {
+        const delta = Number(pixels);
+        if (!isFinite(delta)) return;
+        document.querySelectorAll('.panel-content').forEach(function(panel) {
+            const max = panel.scrollHeight - panel.clientHeight;
+            if (max <= 2 || panel.offsetParent === null) return;
+            panel.scrollTop = Math.max(0, Math.min(max, panel.scrollTop + delta));
+            autoscroll.set(panel, { position: panel.scrollTop, wait: MANUAL_SCROLL_PAUSE, atEnd: false });
+        });
+    };
 
     // Apply corner placement via shared layout manager
     if (window.chimLayout) {

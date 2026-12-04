@@ -217,6 +217,10 @@ namespace PrismaUIBridge {
     // Check if the AI View panel is visible
     bool IsAIViewPanelVisible();
 
+    // Scroll the AI View by mouse-wheel notches (negative = up). The panel is a passive HUD that never takes
+    // focus, so the input hook forwards Alt + wheel here. Returns true only when the panel is visible and was scrolled.
+    bool ScrollAIViewPanel(int notches);
+
     // Detect target NPC and fetch their profile data
     void DetectAndFetchTargetNPC();
 

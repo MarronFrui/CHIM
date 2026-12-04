@@ -21,6 +21,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <winhttp.h>
+#include <windows.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -172,6 +173,37 @@ namespace PrismaUIBridge {
         }
     }
 
+    // The AI View is a passive HUD and never takes input focus, so it cannot read the mouse itself.
+    // While it is visible, Alt + mouse wheel scrolls it. Returns true when the batch was consumed, which
+    // is only the case when every event in it is a wheel notch: mouse movement in the same batch is never
+    // dropped, and without Alt (or with the panel hidden or the game paused) nothing is touched.
+    static bool ConsumeAIViewWheel(RE::InputEvent* first) {
+        int notches = 0;
+        bool onlyWheelNotches = true;
+        for (auto* event = first; event; event = event->next) {
+            auto* button = (event->GetDevice() == RE::INPUT_DEVICE::kMouse &&
+                            event->GetEventType() == RE::INPUT_EVENT_TYPE::kButton)
+                               ? event->AsButtonEvent()
+                               : nullptr;
+            const auto code = button ? button->GetIDCode() : 0u;
+            if (button && button->IsPressed() && code == RE::BSWin32MouseDevice::Keys::kWheelUp) {
+                --notches;
+            } else if (button && button->IsPressed() && code == RE::BSWin32MouseDevice::Keys::kWheelDown) {
+                ++notches;
+            } else {
+                onlyWheelNotches = false;
+            }
+        }
+        if (notches == 0 || (GetAsyncKeyState(VK_MENU) & 0x8000) == 0) {
+            return false;
+        }
+        auto* ui = RE::UI::GetSingleton();  // GameIsPaused() is not a const method
+        if (!ui || ui->GameIsPaused()) {
+            return false;
+        }
+        return ScrollAIViewPanel(notches) && onlyWheelNotches;
+    }
+
     class ChatboxInputSink final : public RE::BSTEventSink<RE::InputEvent*> {
     public:
         static ChatboxInputSink& GetSingleton() {
@@ -181,6 +213,9 @@ namespace PrismaUIBridge {
 
         RE::BSEventNotifyControl ProcessEvent(
             RE::InputEvent* const* events, RE::BSTEventSource<RE::InputEvent*>*) override {
+            if (events && ConsumeAIViewWheel(*events)) {
+                return RE::BSEventNotifyControl::kStop;
+            }
             if (!g_chatboxGameplayInputSuppressed.load() || !events) {
                 return RE::BSEventNotifyControl::kContinue;
             }
@@ -4819,6 +4854,18 @@ R"CHIM(
             return false;
         }
         return !g_prismaUI->IsHidden(g_aiviewView);
+    }
+
+    bool ScrollAIViewPanel(int notches) {
+        if (notches == 0 || !g_prismaUI || !g_aiviewCreated.load() || !g_aiviewDomReady.load() ||
+            g_aiviewView == 0 || !g_prismaUI->IsValid(g_aiviewView) || g_prismaUI->IsHidden(g_aiviewView)) {
+            return false;
+        }
+        constexpr int kPixelsPerNotch = 90;
+        const int pixels = std::clamp(notches, -10, 10) * kPixelsPerNotch;
+        const std::string script = "window.chimScrollBy && window.chimScrollBy(" + std::to_string(pixels) + ")";
+        g_prismaUI->Invoke(g_aiviewView, script.c_str(), nullptr);
+        return true;
     }
 
     void DetectAndFetchTargetNPC() {
