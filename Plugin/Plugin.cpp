@@ -2582,7 +2582,12 @@ private:
                     }
 
                     const bool playerSpeechSuppressActive = recordingActive || IsPlayerSpeechMaintenanceSuppressed();
-                    avoidBored = playerSpeechSuppressActive || player->IsInCombat() || player->IsAttacking() || player->IsSneaking()
+                    // While Skyrim is not the foreground window (alt-tabbed), bored events cannot reach the game thread and
+                    // pile up, then all fire at once on return and flood the server. Skip them until the game is in front.
+                    DWORD foregroundProcessId = 0;
+                    GetWindowThreadProcessId(GetForegroundWindow(), &foregroundProcessId);
+                    const bool gameInForeground = foregroundProcessId != 0 && foregroundProcessId == GetCurrentProcessId();
+                    avoidBored = playerSpeechSuppressActive || !gameInForeground || player->IsInCombat() || player->IsAttacking() || player->IsSneaking()
                         || CheckScene(player->GetCurrentScene()) || playerInDialog || DirectorScene::Active();
 
                     if (boredElapsedSeconds >= std::chrono::seconds(GlobalBoredEventTimeOut) && !avoidBored) {
