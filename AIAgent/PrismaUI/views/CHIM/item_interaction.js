@@ -1,6 +1,8 @@
 'use strict';
 let interactionId = '', submitted = false, items = [], magic = [], selectedKey = null, magicKey = null, acknowledgementTimer = null, nativeSignature = '';
 const element = id => document.getElementById(id);
+// Keep in step with kMaxItemQuantity in Plugin/ItemInteraction.cpp and the quantity input in item_interaction.html.
+const MAX_ITEM_QUANTITY = 1000;
 const selectedItem = () => items.find(item => item.key === selectedKey) || null;
 function status(message, state) {
     element('status').textContent = message;
@@ -107,7 +109,7 @@ function chooseItem(key) {
     element('selected-item').title = item ? (item.details || '') : '';
     element('clear-item').hidden = !item;
     element('amount-field').hidden = !item || item.count <= 1;
-    element('quantity').max = item ? Math.min(100, item.count) : 1;
+    element('quantity').max = item ? Math.min(MAX_ITEM_QUANTITY, item.count) : 1;
     element('quantity').value = 1;
     element('quantity').disabled = submitted || !item;
     showPicker(false);
@@ -163,7 +165,7 @@ function submitInteraction(event) {
     const item = selectedItem();
     const quantity = item ? Number(element('quantity').value) : 0;
     const intent = element('intent').value.trim();
-    if (item && (!Number.isInteger(quantity) || quantity < 1 || quantity > Math.min(100, item.count))) {
+    if (item && (!Number.isInteger(quantity) || quantity < 1 || quantity > Math.min(MAX_ITEM_QUANTITY, item.count))) {
         status('Choose a whole amount within the available quantity.', 'error'); element('quantity').focus(); return;
     }
     if (!intent || intent.length > 1000) {

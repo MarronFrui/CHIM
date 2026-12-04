@@ -104,6 +104,8 @@ std::mutex currentMutex;
 thread_local bool releasingReaction = false;
 std::atomic<std::uint64_t> reactionCancellationGeneration{0};
 constexpr RE::FormID powerLocalId = 0x05A0F1;
+// Most items one Interact request can move or drop. Keep item_interaction.js/.html and the server limit in step.
+constexpr int kMaxItemQuantity = 1000;
 
 std::string NewRequestId()
 {
@@ -1940,7 +1942,7 @@ void Command(const std::string &command)
             r->selected = r->hasItem ? r->choices[key] : Choice{};
             r->quantity = r->hasItem ? input.at("quantity").get<int>() : 0;
             const auto intent = input.at("intent").get<std::string>();
-            if ((r->hasItem && (r->quantity < 1 || r->quantity > 100 || r->quantity > r->selected.count)) ||
+            if ((r->hasItem && (r->quantity < 1 || r->quantity > kMaxItemQuantity || r->quantity > r->selected.count)) ||
                 intent.empty() || intent.size() > 4000)
             {
                 ShowInputError("Enter a description and a whole quantity within the available amount.");
@@ -2345,7 +2347,7 @@ void Command(const std::string &command)
                             }
                             static const std::map<std::string, std::pair<float, float>> limits = {
                                 {"consume_world", {0, 0}}, {"pickup", {0, 0}},   {"observe", {0, 0}},
-                                {"give", {1, 100}},        {"store", {1, 100}},  {"consume", {1, 1}},
+                                {"give", {1, kMaxItemQuantity}}, {"store", {1, kMaxItemQuantity}}, {"consume", {1, 1}},
                                 {"equip", {1, 1}},         {"injure", {1, 100}}, {"kill", {0, 0}},
                                 {"push", {1, 10}},         {"lock", {0, 100}},   {"unlock", {0, 0}},
                                 {"activate", {0, 0}},      {"open", {0, 0}},     {"close", {0, 0}},
@@ -2362,7 +2364,7 @@ void Command(const std::string &command)
                                 {"extinguish", {0,0}}, {"neutralize_poison", {0,0}}, {"release_paralysis", {0,0}}, {"dispel", {0,7}},
                                 {"directional_throw", {1,100}}, {"rotate", {-180,180}}, {"move", {1,256}},
                                 {"frost_visual", {1,1}}, {"shock_visual", {1,1}}, {"impact_burst", {1,1}},
-                                {"drop", {1, 100}}, {"place", {1, 100}}, {"disarm", {0, 1}}, {"unequip", {30, 61}}};
+                                {"drop", {1, kMaxItemQuantity}}, {"place", {1, kMaxItemQuantity}}, {"disarm", {0, 1}}, {"unequip", {30, 61}}};
                             if ((effect == "pickup" || effect == "consume_world") && ++pickupSteps > 1)
                                 throw std::runtime_error("Repeated pickup");
                             if (effect == "cast_selected_magic" && ++selectedMagicSteps > 1)
