@@ -301,6 +301,37 @@ namespace PrismaUIBridge {
         return escaped;
     }
 
+    // Returns a complete double-quoted JavaScript string literal for any UTF-8 text, so names such as
+    // J'zargo and dialogue containing quotes, backslashes, CR/LF or U+2028/2029 cannot break an Invoke call.
+    static std::string JsString(const std::string& raw)
+    {
+        std::string out;
+        out.reserve(raw.size() + 2);
+        out.push_back('"');
+        for (std::size_t i = 0; i < raw.size(); ++i) {
+            const unsigned char c = static_cast<unsigned char>(raw[i]);
+            switch (c) {
+                case '"': out += "\\\""; break;
+                case '\\': out += "\\\\"; break;
+                case '\n': out += "\\n"; break;
+                case '\r': out += "\\r"; break;
+                case '\t': out += "\\t"; break;
+                default:
+                    if (c < 0x20 || c == 0x7F) {
+                        out += std::format("\\u{:04x}", c);
+                    } else if (c == 0xE2 && i + 2 < raw.size() && static_cast<unsigned char>(raw[i + 1]) == 0x80 &&
+                               (static_cast<unsigned char>(raw[i + 2]) == 0xA8 || static_cast<unsigned char>(raw[i + 2]) == 0xA9)) {
+                        out += static_cast<unsigned char>(raw[i + 2]) == 0xA8 ? "\\u2028" : "\\u2029";
+                        i += 2;
+                    } else {
+                        out.push_back(static_cast<char>(c));
+                    }
+            }
+        }
+        out.push_back('"');
+        return out;
+    }
+
     // Settings Menu state
     static PrismaView g_settingsMenuView = 0;
     static std::atomic<bool> g_settingsMenuCreated{false};
@@ -1469,16 +1500,8 @@ R"CHIM(
             entry["source"] = source;
             entry["speakerType"] = speakerType;
 
-            std::string jsonStr = entry.dump();
-
-            // Escape for JS
-            size_t pos = 0;
-            while ((pos = jsonStr.find('\'', pos)) != std::string::npos) {
-                jsonStr.replace(pos, 1, "\\'");
-                pos += 2;
-            }
-
-            std::string jsCall = "window.pushEntry('" + jsonStr + "')";
+            std::string jsonStr = entry.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+            std::string jsCall = "window.pushEntry(" + JsString(jsonStr) + ")";
             g_prismaUI->Invoke(g_historyView, jsCall.c_str(), nullptr);
 
         } catch (const std::exception& e) {
@@ -4950,14 +4973,7 @@ R"CHIM(
         g_lastTargetRefId = refid;
 
         // Notify JS that we're setting the target (triggers loading state)
-        std::string escapedName = npcName;
-        size_t pos = 0;
-        while ((pos = escapedName.find('\'', pos)) != std::string::npos) {
-            escapedName.replace(pos, 1, "\\'");
-            pos += 2;
-        }
-        
-        std::string jsCall = "window.setTargetNPC('" + escapedName + "', '" + refid + "')";
+        std::string jsCall = "window.setTargetNPC(" + JsString(npcName) + ", " + JsString(refid) + ")";
         logger::debug("[PrismaUIBridge] Invoking JS: {}", jsCall);
         g_prismaUI->Invoke(g_aiviewView, jsCall.c_str(), nullptr);
 
@@ -5068,7 +5084,7 @@ R"CHIM(
                     logger::error("[PrismaUIBridge] Error fetching AI View: {}", e.what());
                     
                     if (g_prismaUI && g_aiviewCreated.load()) {
-                        std::string errorMsg = std::string("window.showError('Error: ") + e.what() + "')";
+                        std::string errorMsg = "window.showError(" + JsString(std::string("Error: ") + e.what()) + ")";
                         g_prismaUI->Invoke(g_aiviewView, errorMsg.c_str(), nullptr);
                     }
                 }
@@ -8004,39 +8020,8 @@ R"CHIM(
         }
 
         try {
-            // Escape all parameters for JavaScript
-            auto escapeForJS = [](const std::string& str) -> std::string {
-                std::string escaped = str;
-                size_t pos = 0;
-                // Escape backslashes
-                while ((pos = escaped.find('\\', pos)) != std::string::npos) {
-                    escaped.replace(pos, 1, "\\\\");
-                    pos += 2;
-                }
-                // Escape single quotes
-                pos = 0;
-                while ((pos = escaped.find('\'', pos)) != std::string::npos) {
-                    escaped.replace(pos, 1, "\\'");
-                    pos += 2;
-                }
-                // Escape newlines
-                pos = 0;
-                while ((pos = escaped.find('\n', pos)) != std::string::npos) {
-                    escaped.replace(pos, 1, "\\n");
-                    pos += 2;
-                }
-                return escaped;
-            };
-
-            std::string escapedSpeaker = escapeForJS(speaker);
-            std::string escapedText = escapeForJS(text);
-            std::string escapedTimestamp = escapeForJS(timestamp);
-            std::string escapedType = escapeForJS(type);
-            std::string escapedSource = escapeForJS(source);
-
-            std::string jsCall = "window.pushChatMessage('" + escapedSpeaker + "', '" + 
-                                escapedText + "', '" + escapedTimestamp + "', '" + 
-                                escapedType + "', '" + escapedSource + "')";
+            std::string jsCall = "window.pushChatMessage(" + JsString(speaker) + ", " + JsString(text) + ", " +
+                                 JsString(timestamp) + ", " + JsString(type) + ", " + JsString(source) + ")";
 
             g_prismaUI->Invoke(g_chatboxView, jsCall.c_str(), nullptr);
             logger::debug("[PrismaUIBridge] Pushed chat message: {} - {}", speaker, text.substr(0, 50));
@@ -8056,33 +8041,8 @@ R"CHIM(
         // Removed: if (g_prismaUI->IsHidden(g_chatboxView)) { return; }
 
         try {
-            // Escape all parameters for JavaScript
-            auto escapeForJS = [](const std::string& str) -> std::string {
-                std::string escaped = str;
-                size_t pos = 0;
-                while ((pos = escaped.find('\\', pos)) != std::string::npos) {
-                    escaped.replace(pos, 1, "\\\\");
-                    pos += 2;
-                }
-                pos = 0;
-                while ((pos = escaped.find('\'', pos)) != std::string::npos) {
-                    escaped.replace(pos, 1, "\\'");
-                    pos += 2;
-                }
-                pos = 0;
-                while ((pos = escaped.find('\n', pos)) != std::string::npos) {
-                    escaped.replace(pos, 1, "\\n");
-                    pos += 2;
-                }
-                return escaped;
-            };
-
-            std::string escapedLevel = escapeForJS(level);
-            std::string escapedMessage = escapeForJS(message);
-            std::string escapedTimestamp = escapeForJS(timestamp);
-
-            std::string jsCall = "window.pushSystemLog('" + escapedLevel + "', '" + 
-                                escapedMessage + "', '" + escapedTimestamp + "')";
+            std::string jsCall = "window.pushSystemLog(" + JsString(level) + ", " + JsString(message) + ", " +
+                                 JsString(timestamp) + ")";
 
             g_prismaUI->Invoke(g_chatboxView, jsCall.c_str(), nullptr);
             logger::debug("[PrismaUIBridge] Pushed system log: {} - {}", level, message.substr(0, 50));
@@ -8444,7 +8404,7 @@ R"CHIM(
                 if (actor) {
                     std::string npcName = actor->GetDisplayFullName();
                     if (!npcName.empty()) {
-                        std::string jsCall = "window.setNPCTarget('" + npcName + "')";
+                        std::string jsCall = "window.setNPCTarget(" + JsString(npcName) + ")";
                         g_prismaUI->Invoke(g_settingsMenuView, jsCall.c_str(), nullptr);
                         logger::info("[Settings Menu] Set NPC target: {}", npcName);
                     }
