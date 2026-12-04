@@ -75,6 +75,9 @@
             contentSettings.classList.remove('hidden');
             contentBio.classList.remove('hidden');
             
+            // New data starts every panel again from the top.
+            resetAutoscroll();
+
             console.log('AI View updated successfully');
             
         } catch (e) {
@@ -447,6 +450,49 @@
         // Keep the target name in the header if we have one
         // Don't clear it, so user knows which NPC triggered the error
     };
+
+    /**
+     * The AI View is a hands-off overlay that never takes keyboard or controller focus, so a panel
+     * taller than its window cannot be scrolled by hand. Scroll it slowly instead: pause at the top,
+     * move down, pause at the bottom, then return to the top.
+     */
+    const AUTOSCROLL_SPEED = 30;    // pixels per second
+    const AUTOSCROLL_PAUSE = 4000;  // ms to wait at the top and at the bottom
+    const AUTOSCROLL_TICK = 40;     // ms between steps
+    const autoscroll = new Map();
+
+    function startAutoscroll(panel) {
+        panel.scrollTop = 0;
+        autoscroll.set(panel, { position: 0, wait: AUTOSCROLL_PAUSE, atEnd: false });
+    }
+
+    function resetAutoscroll() {
+        document.querySelectorAll('.panel-content').forEach(startAutoscroll);
+    }
+
+    function stepAutoscroll() {
+        document.querySelectorAll('.panel-content').forEach(function(panel) {
+            const max = panel.scrollHeight - panel.clientHeight;
+            // Nothing to scroll, or the panel is hidden: keep it parked at the top.
+            if (max <= 2 || panel.offsetParent === null) {
+                if (autoscroll.has(panel)) startAutoscroll(panel);
+                return;
+            }
+            const state = autoscroll.get(panel);
+            if (!state) { startAutoscroll(panel); return; }
+            if (state.wait > 0) { state.wait -= AUTOSCROLL_TICK; return; }
+            if (state.atEnd) { startAutoscroll(panel); return; }
+            state.position += AUTOSCROLL_SPEED * AUTOSCROLL_TICK / 1000;
+            if (state.position >= max) {
+                state.position = max;
+                state.atEnd = true;
+                state.wait = AUTOSCROLL_PAUSE;
+            }
+            panel.scrollTop = state.position;
+        });
+    }
+
+    setInterval(stepAutoscroll, AUTOSCROLL_TICK);
 
     // Apply corner placement via shared layout manager
     if (window.chimLayout) {
